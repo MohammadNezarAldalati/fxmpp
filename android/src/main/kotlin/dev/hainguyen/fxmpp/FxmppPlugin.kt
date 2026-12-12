@@ -20,8 +20,10 @@ import org.jivesoftware.smack.packet.IQ
 import org.jivesoftware.smack.packet.Message
 import org.jivesoftware.smack.packet.Presence
 import org.jivesoftware.smack.packet.Stanza
+import org.jivesoftware.smack.packet.UnparsedIQ
 import org.jivesoftware.smack.packet.XmlEnvironment
 import org.jivesoftware.smack.tcp.XMPPTCPConnection
+import org.jivesoftware.smack.util.StringUtils
 import org.jivesoftware.smack.tcp.XMPPTCPConnectionConfiguration
 import org.jxmpp.jid.impl.JidCreate
 import java.io.IOException
@@ -336,7 +338,8 @@ class FxmppPlugin: FlutterPlugin, MethodCallHandler {
         // Sync listeners run in arrival order on one thread; the body only
         // serializes and posts to the (FIFO) main looper, so it never blocks.
         conn.addSyncStanzaListener({ stanza ->
-            val xmlString = stanza.toXML().toString()
+            val xmlString =
+                if (stanza is UnparsedIQ) unparsedIqXml(stanza) else stanza.toXML().toString()
             when (stanza) {
                 is Message -> {
                     val messageMap = mapOf(
@@ -358,6 +361,28 @@ class FxmppPlugin: FlutterPlugin, MethodCallHandler {
         
         // Set up MUC manager
         mucManager = MultiUserChatManager.getInstanceFor(conn)
+    }
+
+    /**
+     * The XML of an IQ whose payload Smack has no provider for (e.g. a
+     * XEP-0215 `<services/>` reply). `UnparsedIQ.toXML()` escapes the payload
+     * into text and produces XML that Dart cannot parse, so the reply was
+     * dropped and the request timed out. The payload is kept verbatim in
+     * `content`; wrap it in the `<iq>` ourselves.
+     */
+    private fun unparsedIqXml(iq: UnparsedIQ): String {
+        val xml = StringBuilder("<iq")
+        fun attr(name: String, value: CharSequence?) {
+            if (value != null) {
+                xml.append(' ').append(name).append("='")
+                    .append(StringUtils.escapeForXmlAttributeApos(value.toString())).append('\'')
+            }
+        }
+        attr("to", iq.to)
+        attr("from", iq.from)
+        attr("id", iq.stanzaId)
+        attr("type", iq.type?.toString())
+        return xml.append('>').append(iq.content).append("</iq>").toString()
     }
 
     // ============================================================================
